@@ -3,8 +3,9 @@ services:
     name: drift-signaling-relay
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
-    startCommand: HOSTED_MODE=true TRUST_PROXY=true node dist-server/server/index.js
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node dist-server/server/index.js
+    healthCheckPath: /api/health
     envVars:
       - key: HOSTED_MODE
         value: "true"
