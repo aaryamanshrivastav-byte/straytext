@@ -76,6 +76,7 @@ export class SignalingClient {
   private pingTimer: number | null = null;
   private reconnectAttempt = 0;
   private intentionalClose = false;
+  private pendingMessages: ClientSignalMessage[] = [];
   private discovered = new Map<string, DiscoveredPeer>();
   private handlers: SignalingEventHandler;
 
@@ -112,7 +113,9 @@ export class SignalingClient {
       return;
     }
 
+    const preserved = [...this.pendingMessages];
     this.disconnect();
+    this.pendingMessages = preserved;
     this.intentionalClose = false;
     this.url = targetUrl;
     this.openSocket();
@@ -186,6 +189,7 @@ export class SignalingClient {
 
   public disconnect(): void {
     this.intentionalClose = true;
+    this.pendingMessages = [];
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -242,6 +246,13 @@ export class SignalingClient {
         }
       }
 
+      // Deliver anything requested before the socket opened (pair codes, signals).
+      const queued = this.pendingMessages;
+      this.pendingMessages = [];
+      for (const message of queued) {
+        this.send(message);
+      }
+
       if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => {
         this.send({ type: 'ping' });
@@ -294,7 +305,22 @@ export class SignalingClient {
 
   private send(msg: ClientSignalMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(msg));
+      try {
+        this.ws.send(JSON.stringify(msg));
+      } catch {
+        this.enqueueMessage(msg);
+      }
+      return;
+    }
+    this.enqueueMessage(msg);
+  }
+
+  /** Hold messages until the socket opens, so a quick pair tap is not lost. */
+  private enqueueMessage(msg: ClientSignalMessage): void {
+    if (msg.type === 'ping') return;
+    this.pendingMessages.push(msg);
+    if (this.pendingMessages.length > 50) {
+      this.pendingMessages.shift();
     }
   }
 

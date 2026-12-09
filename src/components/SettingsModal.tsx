@@ -3,11 +3,13 @@ import {
   Camera,
   Database,
   Download,
+  LogOut,
   Monitor,
   Moon,
   Server,
   Sun,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react';
 import type { LocalProfile, ThemePreference } from '../db/database';
@@ -34,6 +36,7 @@ interface SettingsModalProps {
   }) => Promise<void>;
   onExportBackup: () => Promise<string>;
   onClearHistory: () => Promise<void>;
+  onLogOut: () => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -46,6 +49,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateProfile,
   onExportBackup,
   onClearHistory,
+  onLogOut,
 }) => {
   const [nameDraft, setNameDraft] = useState(profile.displayName);
   const [animalDraft, setAnimalDraft] = useState(profile.animalId);
@@ -142,10 +146,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             <div className="w-full space-y-1.5">
-              <label className="block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
+              <label
+                htmlFor="profile-name"
+                className="block text-[11px] font-bold tracking-wider text-zinc-400 uppercase"
+              >
                 your name
               </label>
               <input
+                id="profile-name"
                 type="text"
                 maxLength={48}
                 value={nameDraft}
@@ -219,6 +227,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Account */}
+          <div className="space-y-2 rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                <UserRound className="h-3.5 w-3.5" />
+                account
+              </span>
+              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10.5px] font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                {profile.accountUsername
+                  ? `@${profile.accountUsername}`
+                  : profile.isGuest
+                    ? 'guest'
+                    : 'local'}
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {profile.accountUsername
+                ? 'Your name, photo and theme are saved for this account on this device.'
+                : 'Sign in to keep your name, photo and theme. A guest name is not saved to an account.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => void onLogOut()}
+              className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              log out
+            </button>
           </div>
 
           {/* Network Mode */}

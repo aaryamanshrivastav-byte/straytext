@@ -18,12 +18,19 @@ import {
   upsertGroupConversation,
   upsertIncomingMessage,
   type LocalProfile,
+  type StoredAccount,
   type StoredAttachment,
   type StoredConversation,
   type StoredMessage,
   type ThemePreference,
 } from '../db/database';
 import { compressImageToDataUrl } from '../identity/profile';
+import {
+  createAccount,
+  rememberSession,
+  saveProfileToAccount,
+  verifyAccount,
+} from '../identity/accounts';
 import {
   SignalingClient,
   type DiscoveredPeer,
@@ -85,6 +92,10 @@ export class MessengerEngine {
   private completedBlobCache = new Map<string, Blob>();
   private peersLeftSignaling = new Set<string>();
   private seenOnlinePeerIds = new Set<string>();
+  private outboxTimer: number | null = null;
+  private outboxInFlight = new Set<string>();
+  private reconnectState = new Map<string, { attempts: number; nextAt: number }>();
+  private flushRunning = false;
 
   private snapshot: EngineSnapshot = {
     initialized: false,
@@ -106,7 +117,8 @@ export class MessengerEngine {
       onChannelOpen: (peerId) => {
         void this.handlePeerChannelOpen(peerId);
       },
-      onChannelClose: () => {
+      onChannelClose: (peerId) => {
+        void this.schedulePeerReconnect(peerId);
         this.emit();
       },
       onConnectionStatusChange: (peerId, status) => {
@@ -115,6 +127,9 @@ export class MessengerEngine {
           rtcStatuses: { ...this.snapshot.rtcStatuses, [peerId]: status },
         };
         this.emit();
+        if (status === 'failed' || status === 'disconnected') {
+          void this.schedulePeerReconnect(peerId);
+        }
       },
       onPacket: (peerId, packet) => {
         void this.handleIncomingPacket(peerId, packet);
@@ -266,11 +281,86 @@ export class MessengerEngine {
     };
     this.emit();
 
+    this.startOutboxTimer();
+
     if (profile.hasCompletedOnboarding) {
       await this.connectSignalingForProfile(profile);
     }
 
     return profile;
+  }
+
+  // ─── Accounts ──────────────────────────────────────────────────────────────
+
+  public async signIn(
+    username: string,
+    pin: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await verifyAccount(username, pin);
+    if (!result.ok) return { ok: false, error: result.error };
+    await this.applyAccountProfile(result.account);
+    return { ok: true };
+  }
+
+  public async signUp(
+    username: string,
+    pin: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const created = await createAccount({ username, pin });
+    if (!created.ok) return { ok: false, error: created.error };
+    await this.applyAccountProfile(created.account);
+    return { ok: true };
+  }
+
+  private async applyAccountProfile(account: StoredAccount): Promise<void> {
+    const current = await ensureLocalIdentity();
+    const next: LocalProfile = {
+      ...current,
+      displayName: account.displayName || account.username,
+      avatarColor: account.avatarColor,
+      animalId: account.animalId,
+      avatarDataUrl: account.avatarDataUrl,
+      theme: account.theme,
+      accountUsername: account.username,
+      isGuest: false,
+      hasCompletedOnboarding: true,
+    };
+    await db.profile.put(next);
+    this.selfProfile = next;
+    rememberSession(account.username);
+    await this.connectSignalingForProfile(next);
+  }
+
+  public async continueAsGuest(params: { displayName: string; animalId: string }): Promise<void> {
+    const current = await ensureLocalIdentity();
+    const next: LocalProfile = {
+      ...current,
+      displayName: params.displayName.trim() || current.displayName,
+      animalId: params.animalId || current.animalId,
+      accountUsername: undefined,
+      isGuest: true,
+      hasCompletedOnboarding: true,
+    };
+    await db.profile.put(next);
+    this.selfProfile = next;
+    rememberSession(null);
+    await this.connectSignalingForProfile(next);
+  }
+
+  public async logOut(): Promise<void> {
+    const current = await ensureLocalIdentity();
+    this.signaling.disconnect();
+    this.webrtc.closeAll();
+    const next: LocalProfile = {
+      ...current,
+      accountUsername: undefined,
+      isGuest: undefined,
+      hasCompletedOnboarding: false,
+    };
+    await db.profile.put(next);
+    this.selfProfile = next;
+    rememberSession(null);
+    this.emit();
   }
 
   public async completeOnboarding(params: {
@@ -364,6 +454,7 @@ export class MessengerEngine {
 
     await db.profile.put(next);
     this.selfProfile = next;
+    await saveProfileToAccount(next);
 
     const signalingChanged =
       normalizedCustomUrl !== current.customSignalingUrl ||
@@ -794,7 +885,9 @@ export class MessengerEngine {
 
     for (const targetPeerId of targetPeerIds) {
       this.webrtc.ensureConnection(targetPeerId);
-      const sent = this.webrtc.sendPacket(targetPeerId, wirePacket);
+      // If older packets are still queued for this peer, queue this one behind them.
+      const backlog = await db.outbox.where('targetPeerId').equals(targetPeerId).count();
+      const sent = backlog === 0 && this.webrtc.sendPacket(targetPeerId, wirePacket);
       if (sent) {
         sentAny = true;
         if (params.attachment && params.blob && params.blob.size > 0) {
@@ -1060,25 +1153,107 @@ export class MessengerEngine {
 
   private async handlePeerChannelOpen(peerId: string): Promise<void> {
     const self = this.selfProfile ?? (await ensureLocalIdentity());
+    this.reconnectState.delete(peerId);
     this.sendProfileAnnounce(peerId, self);
 
     // 1. Flush queued outbox packets targeted at this peer
+    await this.flushOutboxForPeer(peerId);
+
+    // 2. Initiate anti-entropy Sync Hello for 1:1 and shared group chats
+    const hello = await buildSyncHelloForPeer(self.peerId, peerId);
+    this.webrtc.sendPacket(peerId, hello);
+    this.emit();
+  }
+
+  // ─── Outbox delivery ───────────────────────────────────────────────────────
+
+  private startOutboxTimer(): void {
+    if (this.outboxTimer !== null || typeof window === 'undefined') return;
+    this.outboxTimer = window.setInterval(() => {
+      void this.flushAllOutbox();
+    }, 4000);
+    window.addEventListener('online', () => {
+      void this.flushAllOutbox();
+    });
+  }
+
+  /** Retry every queued packet. Called on a timer, after reconnect and on reconnect events. */
+  private async flushAllOutbox(): Promise<void> {
+    if (this.flushRunning) return;
+    this.flushRunning = true;
+    try {
+      const pending = await db.outbox.toArray();
+      const peerIds = new Set(pending.map((entry) => entry.targetPeerId));
+      for (const peerId of peerIds) {
+        if (this.webrtc.isChannelOpen(peerId)) {
+          await this.flushOutboxForPeer(peerId);
+        } else {
+          await this.schedulePeerReconnect(peerId);
+        }
+      }
+    } catch (err) {
+      console.warn('[straytext] outbox flush failed', err);
+    } finally {
+      this.flushRunning = false;
+    }
+  }
+
+  /** Rebuild a dead peer transport with backoff, but only while work is queued. */
+  private async schedulePeerReconnect(peerId: string): Promise<void> {
+    const queued = await db.outbox.where('targetPeerId').equals(peerId).count();
+    if (queued === 0) {
+      this.reconnectState.delete(peerId);
+      return;
+    }
+
+    const now = Date.now();
+    const state = this.reconnectState.get(peerId) ?? { attempts: 0, nextAt: 0 };
+    if (now < state.nextAt) return;
+
+    const status = this.webrtc.getStatus(peerId);
+    if (status === 'connecting') {
+      // Give an in-flight negotiation time to finish before tearing it down.
+      state.nextAt = now + 4000;
+      this.reconnectState.set(peerId, state);
+      return;
+    }
+
+    state.attempts += 1;
+    state.nextAt = now + Math.min(20_000, 1500 * Math.pow(2, Math.min(state.attempts, 4)));
+    this.reconnectState.set(peerId, state);
+    this.webrtc.ensureConnection(peerId, true);
+  }
+
+  /** Send every stored packet for one peer, in creation order. */
+  private async flushOutboxForPeer(peerId: string): Promise<void> {
+    if (!this.webrtc.isChannelOpen(peerId)) return;
     const pending = await db.outbox.where('targetPeerId').equals(peerId).sortBy('createdAt');
+
     for (const item of pending) {
-      let parsed: unknown;
+      if (this.outboxInFlight.has(item.id)) continue;
+      this.outboxInFlight.add(item.id);
       try {
-        parsed = JSON.parse(item.packetJson);
-      } catch {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(item.packetJson);
+        } catch {
+          await db.outbox.delete(item.id);
+          continue;
+        }
+        const checked = P2PWirePacketSchema.safeParse(parsed);
+        if (!checked.success) {
+          await db.outbox.delete(item.id);
+          continue;
+        }
+        const sent = this.webrtc.sendPacket(peerId, checked.data);
+        if (!sent) {
+          await db.outbox.update(item.id, { attempts: item.attempts + 1 });
+          continue;
+        }
+
         await db.outbox.delete(item.id);
-        continue;
-      }
-      const checked = P2PWirePacketSchema.safeParse(parsed);
-      if (!checked.success) {
-        await db.outbox.delete(item.id);
-        continue;
-      }
-      if (this.webrtc.sendPacket(peerId, checked.data)) {
-        await db.outbox.delete(item.id);
+        this.reconnectState.delete(peerId);
+
         if (checked.data.type === 'chat-message') {
           const msg = await db.messages.get(checked.data.message.id);
           if (msg && msg.status === 'queued') {
@@ -1091,13 +1266,10 @@ export class MessengerEngine {
             }
           }
         }
+      } finally {
+        this.outboxInFlight.delete(item.id);
       }
     }
-
-    // 2. Initiate anti-entropy Sync Hello for 1:1 and shared group chats
-    const hello = await buildSyncHelloForPeer(self.peerId, peerId);
-    this.webrtc.sendPacket(peerId, hello);
-    this.emit();
   }
 
   private async handleIncomingPacket(fromPeerId: string, packet: P2PWirePacket): Promise<void> {

@@ -4,12 +4,25 @@ import os from 'node:os';
 import path from 'node:path';
 
 async function completeOnboarding(page: Page, name: string, animalLabel?: string): Promise<void> {
-  await expect(page.getByRole('heading', { name: "what's your name?" })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'welcome back' })).toBeVisible();
+  await page.getByRole('button', { name: 'guest', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'join as a guest' })).toBeVisible();
   if (animalLabel) {
     await page.getByTitle(animalLabel).click();
   }
   await page.getByPlaceholder('enter your name...').fill(name);
-  await page.getByRole('button', { name: 'continue' }).click();
+  await page.getByRole('button', { name: 'continue as guest' }).click();
+  await expect(page.getByTestId('self-display-name')).toHaveText(name);
+}
+
+async function signUp(page: Page, name: string, pin: string): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'welcome back' })).toBeVisible();
+  await page.getByRole('button', { name: 'no account yet? create one' }).click();
+  await expect(page.getByRole('heading', { name: 'create your account' })).toBeVisible();
+  await page.getByPlaceholder('aaryaman').fill(name);
+  await page.getByPlaceholder('at least 4 characters').fill(pin);
+  await page.getByPlaceholder('repeat the pin').fill(pin);
+  await page.getByRole('button', { name: 'create account' }).click();
   await expect(page.getByTestId('self-display-name')).toHaveText(name);
 }
 
@@ -62,6 +75,10 @@ test.describe('straytext — Multi-Browser P2P & IndexedDB E2E', () => {
     await composerA.press('Enter');
 
     await expect(pageA.locator('main').getByText(secretText).first()).toBeVisible();
+    // The message must leave the queue and reach the peer, not sit in "queued".
+    await expect(pageA.locator('main').getByText('queued', { exact: true })).toBeHidden({
+      timeout: 10_000,
+    });
 
     // Peer B opens conversation with Alice
     await pageB.locator('aside').first().getByText('Alice').first().click();
@@ -121,6 +138,36 @@ test.describe('straytext — Multi-Browser P2P & IndexedDB E2E', () => {
 
     await contextA.close();
     await contextB.close();
+  });
+
+  test('account sign up keeps the name, photo and picture after a reload', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto('/');
+
+    await signUp(page, 'keeper', '1337');
+
+    // Change the name, then reload: the account profile must come back.
+    await page.getByLabel('Settings').click();
+    await page.getByLabel('your name').fill('keeper two');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByTestId('self-display-name')).toHaveText('keeper two');
+
+    await page.reload();
+    await expect(page.getByTestId('self-display-name')).toHaveText('keeper two');
+    await expect(page.getByRole('heading', { name: 'welcome back' })).toBeHidden();
+
+    // Signing out returns to the login page, and signing in restores the profile.
+    await page.getByLabel('Settings').click();
+    await page.getByRole('button', { name: 'log out' }).click();
+    await expect(page.getByRole('heading', { name: 'welcome back' })).toBeVisible();
+
+    await page.getByPlaceholder('aaryaman').fill('keeper');
+    await page.getByPlaceholder('at least 4 characters').fill('1337');
+    await page.getByRole('button', { name: 'sign in' }).click();
+    await expect(page.getByTestId('self-display-name')).toHaveText('keeper two');
+
+    await context.close();
   });
 
   test('Group messaging across 3 browser contexts with offline member reconnect sync', async ({

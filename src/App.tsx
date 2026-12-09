@@ -10,7 +10,7 @@ import { PairingModal } from './components/PairingModal';
 import { NewChatModal } from './components/NewChatModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ToastContainer } from './components/ToastContainer';
-import { OnboardingModal } from './components/OnboardingModal';
+import { AuthScreen } from './components/AuthScreen';
 
 export function App() {
   const snapshot = useSyncExternalStore(
@@ -66,9 +66,11 @@ export function App() {
 
   if (!profile.hasCompletedOnboarding) {
     return (
-      <OnboardingModal
+      <AuthScreen
         initialAnimalId={profile.animalId}
-        onComplete={(params) => messengerEngine.completeOnboarding(params)}
+        onSignIn={(username, pin) => messengerEngine.signIn(username, pin)}
+        onSignUp={(username, pin) => messengerEngine.signUp(username, pin)}
+        onGuest={(params) => messengerEngine.continueAsGuest(params)}
       />
     );
   }
@@ -245,6 +247,11 @@ export function App() {
           onClearHistory={async () => {
             setActiveConversationId(null);
             await messengerEngine.clearAllLocalHistory();
+          }}
+          onLogOut={async () => {
+            setActiveConversationId(null);
+            setShowSettingsModal(false);
+            await messengerEngine.logOut();
           }}
         />
       )}

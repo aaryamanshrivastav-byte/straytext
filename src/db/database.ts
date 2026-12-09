@@ -31,6 +31,25 @@ export interface LocalProfile {
   joinedRooms: string[];
   lamportClock: number;
   createdAt: number;
+  /** Lower-case account name when the person signed in with an account (not a guest). */
+  accountUsername?: string;
+  /** True when the person joined with only a name. */
+  isGuest?: boolean;
+}
+
+export interface StoredAccount {
+  /** Normalised, lower-case account name. */
+  username: string;
+  displayName: string;
+  salt: string;
+  pinHash: string;
+  iterations: number;
+  avatarColor: string;
+  animalId: string;
+  avatarDataUrl?: string;
+  theme: ThemePreference;
+  createdAt: number;
+  lastLoginAt: number;
 }
 
 export interface StoredPeer {
@@ -131,6 +150,7 @@ export class DriftDatabase extends Dexie {
   messages!: Table<StoredMessage, string>;
   attachments!: Table<StoredAttachment, string>;
   outbox!: Table<OutboxEntry, string>;
+  accounts!: Table<StoredAccount, string>;
 
   constructor(name = 'StraytextDB') {
     super(name);
@@ -141,6 +161,10 @@ export class DriftDatabase extends Dexie {
       messages: 'id, conversationId, [conversationId+createdAt], createdAt, senderId',
       attachments: 'id, messageId, conversationId, createdAt',
       outbox: 'id, targetPeerId, conversationId, createdAt',
+    });
+    // v2 adds local accounts so a signed-in person keeps their name, photo and theme.
+    this.version(2).stores({
+      accounts: '&username, lastLoginAt',
     });
   }
 }

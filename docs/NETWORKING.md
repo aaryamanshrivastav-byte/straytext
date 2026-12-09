@@ -56,3 +56,34 @@ Two symmetric, pre-negotiated, ordered `RTCDataChannel`s are opened:
   2. Both peers exchange `sync-hello` summarizing known message IDs and group `epoch`s for every shared 1:1 and group conversation.
   3. Any missing messages, attachments, or newer group epochs are sent via `sync-batch` and deduplicated by UUID.
 - **Group Resilience:** Because every group member retains the full group history locally, if Peer A sends a message to Peer B while Peer C is offline, and Peer A later goes offline before Peer C returns, Peer C automatically receives the missed messages from Peer B during their `sync-hello` handshake.
+
+### 4.1 Outbox Delivery Loop
+
+The outbox is not flushed once. A timer (every 4 s) and the `online` event run the flush again:
+
+1. For each peer with queued packets: if the chat channel is open, send the packets in `createdAt` order and delete each one after a successful send.
+2. If the channel is closed, rebuild the transport with backoff (1.5 s, 3 s, 6 s, 12 s, 20 s). A peer that is still `connecting` gets 4 s to finish before the app tears the connection down.
+3. A send that fails (closed channel, full buffer above 4 MB) keeps the row and increments `attempts`, so nothing is lost.
+4. A new message joins the queue when older packets are still pending, so order never flips.
+
+When a queued `chat-message` is sent, the message status moves `queued → sent` and the attachment blob is sent again over the media channel.
+
+---
+
+## 5. Cross-Network Connectivity (STUN / TURN)
+
+Signaling is only the introduction. The media path needs a route through both NATs.
+
+- ICE servers are built in `src/network/webrtcManager.ts`: public STUN plus a free public TURN relay by default.
+- Set `VITE_TURN_URL`, `VITE_TURN_USERNAME`, `VITE_TURN_CREDENTIAL` (or the full `VITE_ICE_SERVERS` JSON array) to use a private relay. A private relay is the reliable choice for mobile data and strict office firewalls.
+- Pairing across networks uses the `paired` discovery scope: one device shows a 6-digit code, the other enters it, and the relay gives both devices the same `roomSecret`. No public-IP trust is involved.
+
+---
+
+## 6. Local Accounts
+
+`src/identity/accounts.ts` stores accounts in the same IndexedDB database (`accounts` table, Dexie v2).
+
+- The PIN is salted and hashed with PBKDF2-SHA-256 (120k iterations). A browser without SubtleCrypto (plain http on a LAN IP) falls back to a salted non-cryptographic hash.
+- The account keeps display name, avatar photo, animal icon and theme. `saveProfileToAccount` runs after each profile update, so the values are current at the next sign-in.
+- No account data leaves the device. Chat history is device data and stays after a log out, so sign out on a shared device only if you also clear the local chats.

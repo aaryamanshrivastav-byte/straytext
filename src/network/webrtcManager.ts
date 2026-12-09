@@ -1,9 +1,69 @@
 import { P2PWirePacketSchema, type P2PWirePacket, type WebRTCSignalData } from '../../shared/protocol';
 
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
+const DEFAULT_STUN: RTCIceServer[] = [
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+    ],
+  },
 ];
+
+/** Free community TURN relay. Best effort for strict networks; STUN covers most homes. */
+const FREE_TURN: RTCIceServer[] = [
+  {
+    urls: [
+      'turn:openrelay.metered.ca:80',
+      'turn:openrelay.metered.ca:443',
+      'turn:openrelay.metered.ca:443?transport=tcp',
+      'turns:openrelay.metered.ca:443',
+    ],
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
+/**
+ * ICE servers for peer connections.
+ *
+ * Set VITE_ICE_SERVERS (JSON array) to replace the whole list, or set
+ * VITE_TURN_URL / VITE_TURN_USERNAME / VITE_TURN_CREDENTIAL to use your own relay.
+ * Without those, the free public relay is used so devices on different networks
+ * can still connect when a direct path fails.
+ */
+export function buildIceServers(): RTCIceServer[] {
+  const env = import.meta.env as unknown as Record<string, string | undefined>;
+
+  const custom = env.VITE_ICE_SERVERS?.trim();
+  if (custom) {
+    try {
+      const parsed: unknown = JSON.parse(custom);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as RTCIceServer[];
+      }
+    } catch {
+      // Bad JSON: fall through to the defaults instead of breaking WebRTC.
+    }
+  }
+
+  const servers: RTCIceServer[] = [...DEFAULT_STUN];
+  const turnUrls = env.VITE_TURN_URL?.split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
+  const username = env.VITE_TURN_USERNAME?.trim();
+  const credential = env.VITE_TURN_CREDENTIAL?.trim();
+
+  if (turnUrls && turnUrls.length > 0 && username && credential) {
+    servers.push({ urls: turnUrls, username, credential });
+  } else {
+    servers.push(...FREE_TURN);
+  }
+
+  return servers;
+}
+
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = buildIceServers();
 
 export const MEDIA_CHUNK_SIZE = 32 * 1024; // 32 KB
 const BUFFER_HIGH_WATER = 512 * 1024; // 512 KB
@@ -175,6 +235,10 @@ export class WebRTCManager {
   public sendPacket(peerId: string, packet: P2PWirePacket): boolean {
     const entry = this.peers.get(peerId);
     if (!entry || entry.chatChannel.readyState !== 'open') {
+      return false;
+    }
+    // Do not pile up packets on a congested channel; the outbox retries them.
+    if (entry.chatChannel.bufferedAmount > 4 * 1024 * 1024) {
       return false;
     }
     try {
@@ -396,7 +460,11 @@ export class WebRTCManager {
   }
 
   private createPeer(peerId: string, initiateOffer: boolean): ManagedPeer {
-    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    const pc = new RTCPeerConnection({
+      iceServers: this.iceServers,
+      iceCandidatePoolSize: 2,
+      bundlePolicy: 'max-bundle',
+    });
     // Deterministic polite/impolite assignment for Perfect Negotiation
     const polite = this.selfPeerId < peerId;
 
