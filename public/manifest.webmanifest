@@ -1,0 +1,17 @@
+{
+  "name": "straytext",
+  "short_name": "straytext",
+  "description": "Local-first messaging on your Wi-Fi network.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#111111",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

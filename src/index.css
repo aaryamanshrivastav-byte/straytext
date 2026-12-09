@@ -1,0 +1,138 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 120, 128, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 120, 128, 0.45);
+}
+
+/* Typing dots */
+@keyframes typing-dot {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+.typing-dot-1 {
+  animation: typing-dot 1.15s infinite ease-in-out 0s;
+}
+.typing-dot-2 {
+  animation: typing-dot 1.15s infinite ease-in-out 0.15s;
+}
+.typing-dot-3 {
+  animation: typing-dot 1.15s infinite ease-in-out 0.3s;
+}
+
+/* Sent & received message animations */
+@keyframes bubble-send {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bubble-recv {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px) translateY(6px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) translateY(0) scale(1);
+  }
+}
+
+@keyframes send-pulse {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.86) translateY(2px);
+  }
+  75% {
+    transform: scale(1.08) translateY(-2px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes say-hi-slide {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modal-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-bubble-send {
+  animation: bubble-send 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-bubble-recv {
+  animation: bubble-recv 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-send-pulse {
+  animation: send-pulse 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-say-hi {
+  animation: say-hi-slide 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-modal-pop {
+  animation: modal-pop 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

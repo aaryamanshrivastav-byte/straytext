@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: drift-signaling-relay
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: HOSTED_MODE=true TRUST_PROXY=true node dist-server/server/index.js
+    envVars:
+      - key: HOSTED_MODE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: NODE_ENV
+        value: production
