@@ -19,7 +19,7 @@ async function signUp(page: Page, name: string, pin: string): Promise<void> {
   await expect(page.getByRole('heading', { name: 'welcome back' })).toBeVisible();
   await page.getByRole('button', { name: 'no account yet? create one' }).click();
   await expect(page.getByRole('heading', { name: 'create your account' })).toBeVisible();
-  await page.getByPlaceholder('aaryaman').fill(name);
+  await page.getByPlaceholder('your name').fill(name);
   await page.getByPlaceholder('at least 4 characters').fill(pin);
   await page.getByPlaceholder('repeat the pin').fill(pin);
   await page.getByRole('button', { name: 'create account' }).click();
@@ -162,7 +162,7 @@ test.describe('straytext — Multi-Browser P2P & IndexedDB E2E', () => {
     await page.getByRole('button', { name: 'log out' }).click();
     await expect(page.getByRole('heading', { name: 'welcome back' })).toBeVisible();
 
-    await page.getByPlaceholder('aaryaman').fill('keeper');
+    await page.getByPlaceholder('your name').fill('keeper');
     await page.getByPlaceholder('at least 4 characters').fill('1337');
     await page.getByRole('button', { name: 'sign in' }).click();
     await expect(page.getByTestId('self-display-name')).toHaveText('keeper two');
